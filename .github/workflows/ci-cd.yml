@@ -161,10 +161,16 @@ jobs:
           REPO=$(aws ecr describe-repositories --repository-names medinet-pac --query 'repositories[0].repositoryUri' --output text)
           aws ecr get-login-password | docker login --username AWS --password-stdin "${REPO%%/*}"
           docker load -i image.tar.gz
-          docker tag medinet-pac:${{ github.sha }} "$REPO:${{ github.sha }}"
-          docker push "$REPO:${{ github.sha }}"
-          docker tag medinet-pac:front-${{ github.sha }} "$REPO:front-${{ github.sha }}"
-          docker push "$REPO:front-${{ github.sha }}"
+          # Los tags son inmutables: si este commit ya se publicó (p. ej. al relanzar
+          # el pipeline), se reutiliza la imagen existente en vez de sobrescribirla.
+          for T in "${{ github.sha }}" "front-${{ github.sha }}"; do
+            if aws ecr describe-images --repository-name medinet-pac --image-ids imageTag="$T" >/dev/null 2>&1; then
+              echo "La imagen $T ya existe en ECR (tag inmutable): se reutiliza"
+            else
+              docker tag "medinet-pac:$T" "$REPO:$T"
+              docker push "$REPO:$T"
+            fi
+          done
           aws ssm put-parameter --name /medinet-pac/app/image_tag --type SecureString --overwrite --value "${{ github.sha }}" >/dev/null
       - name: Desplegar nodo por nodo (el ALB mantiene el servicio arriba)
         run: |
